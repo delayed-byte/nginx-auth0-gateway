@@ -49,6 +49,9 @@ case "$loc" in
   *) r="lost" ;;
 esac
 check "deep link keeps all query params"   kept "$r"
+loc=$(gcurl -o /dev/null -w '%{redirect_url}' --max-time 10 "$BASE/app/?rd=https://evil.test/")
+case "$loc" in *evil.test*) r=overridden ;; *) r=ignored ;; esac
+check "app rd= cannot override the return URL" ignored "$r"
 check "http redirect ignores Host header"  "https://localhost/health" \
   "$(curl -s -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'Host: evil.test' http://localhost/health)"
 check "unknown path"                       404 "$(code $BASE/nope)"

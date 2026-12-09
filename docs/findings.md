@@ -253,12 +253,12 @@ smoke tests (15 checks) pass after them.
 | oauth2-proxy v7.9.0 predates the fix for credentials in callback error logs (GHSA-hhqp-vx7f-5c6m) | Image `v7.15.6`. |
 | Ports 80/443 bound to all interfaces | Bound to `127.0.0.1`; not reachable from the LAN address (checked). |
 | HTTP redirect used the client's `Host` | Redirects to `https://localhost` always. |
-| Access log recorded the OAuth `code` and `state` | NGINX logs `/oauth2/callback?[redacted]`; oauth2-proxy excludes `/oauth2/callback` from its request log (logins still appear in its auth log). Checked with a fake callback: no value appears in either log. |
+| Access log recorded the OAuth `code` and `state` | NGINX logs no query strings at all (matching only the callback path would miss alternate spellings); oauth2-proxy excludes `/oauth2/callback` from its request log (logins still appear in its auth log). Checked with a fake callback: no value appears in either log. |
 | NFR-3: auth subrequest status missing from the log | New `auth=` field (`401`, `202`, `403`, or `-` on public routes). |
 | Recreated containers get new IPs; NGINX kept the old one | `upstream` blocks with `resolve` and Docker's DNS (`127.0.0.11`). |
 | Backend's own 403 passed through as JSON on `/admin/` | `proxy_intercept_errors on` there, so both checks show the same page. |
-| Deep links lost query parameters | See 3.4. |
-| Refreshed cookie dropped when the request ended in 4xx | `add_header Set-Cookie ... always`. The one-cookie limit remains (3.11). |
+| Deep links lost query parameters | See 3.4. The app's own query string is dropped from the `/oauth2/start` request, so an `rd=` in it cannot override the header. |
+| Refreshed cookie dropped when the request ended in 4xx | `add_header Set-Cookie ... always`, also in `/errors/`, because `error_page` is an internal redirect that loses the location's headers (checked in a test NGINX container). The one-cookie limit remains (3.11). |
 | Spoofing test passed on any non-empty body | Requires 200 and the backend echo, and also sends spoofed groups, token and `Authorization`. |
 | Latency script reported invalid runs and used gawk-only `asort` | Exits 1 on any non-200 or missing sample; portable `sort`. |
 

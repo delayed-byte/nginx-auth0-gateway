@@ -51,7 +51,8 @@ server {
     # NGINX cannot URL-encode, so an unencoded rd lost every query parameter after the first "&".
     # oauth2-proxy takes the return URL from X-Auth-Request-Redirect when rd is absent.
     location @login {
-        rewrite ^ /oauth2/start break;
+        rewrite ^ /oauth2/start? break;                  # trailing ? drops the app's query: an rd= in it
+                                                          # would take precedence over the header
         proxy_pass_request_body off;
         proxy_set_header Content-Length          "";
         proxy_set_header Host                    $host;
@@ -67,6 +68,7 @@ server {
     location /errors/ {                                   # FR-Z2: readable 403
         internal;
         root /usr/share/nginx/html;
+        add_header Set-Cookie $auth_cookie always;        # error_page is an internal redirect: keep a refresh
     }
 
     # ---------- protected routes ----------
