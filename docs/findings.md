@@ -29,7 +29,8 @@ open: the fresh-clone run (T13).
 | G5 Reproducibility | **Partly proven** | The whole stack runs with one `docker compose up --build` after `.env` and certs (Phase 2). T12: only NGINX is exposed. **Not run:** T13 fresh clone within 30 min. |
 
 Automated evidence: `./tests/smoke.sh` passed 18 of 18 checks as bob (`EXPECT_ROLE=none`) and as alice
-(`EXPECT_ROLE=admin`) on 2026-12-08.
+(`EXPECT_ROLE=admin`) on 2026-12-08. After the review fixes (3.13), the extended script passed 21 of 21 as alice on
+oauth2-proxy v7.15.6.
 
 ### Phase 2 stack checks (2026-12-08)
 
@@ -276,7 +277,11 @@ Also on v7.15.6, `EXPECT_ROLE=admin WAIT_EXPIRY=1 ./tests/backend-token.sh` with
 `/app/`, `/api/` and `/admin/` (admin role present); it rejected a tampered payload, a tampered signature and
 `alg: none`; and T11, the expired token after 310 s, got 401. The same script with Bob's session
 (`EXPECT_ROLE=none`, 850-char token) also passed all 7, with the backend refusing his token on `/admin/`.
-These calls go straight to the backend, so they do not cover T5 at the gateway. **Still open on v7.15.6:** T5 through NGINX and T9.
+These calls go straight to the backend, so they do not cover T5 at the gateway. T5 then passed in the browser: Alice got 200 on `/admin/` with `groups: admin` and `roles: ["admin"]`, and
+NGINX logged `auth=202`. Finally, `EXPECT_ROLE=admin ./tests/smoke.sh` with Alice's session passed all 21
+checks, including T9 (tampered cookie rejected on `/app/` and `/api/`) and T10 on a protected route with
+spoofed identity, groups, token and `Authorization` headers. **All T1–T12 now pass on v7.15.6**; only T13
+(fresh clone) remains open.
 
 ## 4. Production needs
 
