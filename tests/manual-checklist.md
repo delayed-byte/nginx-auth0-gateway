@@ -34,7 +34,7 @@ commit them; they are bearer credentials until they expire.
 |------|-------|----------|--------|------|-------|
 | T3 | Open `https://localhost/app/acceptance?a=1&b=2`, then log in as Bob | Back at the same URL with both query parameters and `roles: []` | Pass | 2026-12-08 | Private Brave window on OAuth2 Proxy v7.15.6. Gateway returned 200. |
 | T4 | As Bob, open `/admin/` | 403 page | Pass | 2026-12-08 | Brave showed the friendly denial page and NGINX logged HTTP 403. The final access log had `auth=-`; fixed afterwards (findings 3.13), so a rerun should log `auth=403` and `user=bob`. |
-| T5 | Log out, log in as alice, open `/admin/` | 200, `roles` includes `admin` | | | |
+| T5 | Log out, log in as alice, open `/admin/` | 200, `roles` includes `admin` | | | Not yet run on v7.15.6. Backend-only check passed: `backend-token.sh` with `EXPECT_ROLE=admin` (2026-12-08). |
 
 ## T6: logout ends the Auth0 session
 

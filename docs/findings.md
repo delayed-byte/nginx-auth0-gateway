@@ -271,6 +271,13 @@ v7.15.6 passed T3, T4, and T6–T8 for Bob. Login returned to the full deep link
 refreshed session, the gateway rejected the idle session after 11 min 23 s, and logout required a fresh
 Auth0 sign-in. T5 and T9 were outside that browser run.
 
+Also on v7.15.6, `EXPECT_ROLE=admin WAIT_EXPIRY=1 ./tests/backend-token.sh` with Alice's session passed all
+7 checks (2026-12-08): oauth2-proxy handed out a JWT access token (859 chars); the backend accepted it on
+`/app/`, `/api/` and `/admin/` (admin role present); it rejected a tampered payload, a tampered signature and
+`alg: none`; and T11, the expired token after 310 s, got 401. The same script with Bob's session
+(`EXPECT_ROLE=none`, 850-char token) also passed all 7, with the backend refusing his token on `/admin/`.
+These calls go straight to the backend, so they do not cover T5 at the gateway. **Still open on v7.15.6:** T5 through NGINX and T9.
+
 ## 4. Production needs
 
 | Need | Why (evidence) | Suggested approach |
