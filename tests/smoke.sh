@@ -17,11 +17,17 @@ EXPECT_ROLE=${EXPECT_ROLE:-none}
 fail=0
 code()  { gcurl -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (expected $2, got $3)"; fail=1; fi; }
-# Spoofed identity header must never reach the backend: the echo shows what it received.
+# Spoofed identity and token headers must never reach the backend: the echo shows what it received.
+# Requires a 200 echo response, so an error page cannot pass by not containing the sentinel.
 nospoof() { # name url [extra curl args]
   n=$1; u=$2; shift 2
-  body=$(gcurl --max-time 10 -H 'X-Auth-Request-User: attacker' -H 'X-Auth-Request-Email: attacker@evil.test' "$@" "$u")
-  if [ -z "$body" ]; then echo "FAIL $n (empty response)"; fail=1
+  out=$(gcurl --max-time 10 -w '\n%{http_code}' \
+    -H 'X-Auth-Request-User: attacker' -H 'X-Auth-Request-Email: attacker@evil.test' \
+    -H 'X-Auth-Request-Groups: admin,attacker' -H 'X-Auth-Request-Access-Token: attacker' \
+    -H 'Authorization: Bearer attacker' "$@" "$u")
+  st=$(printf %s "$out" | tail -n 1); body=$(printf %s "$out" | sed '$d')
+  if [ "$st" != 200 ]; then echo "FAIL $n (expected 200, got $st)"; fail=1
+  elif ! printf %s "$body" | grep -q '"headers":{"user":'; then echo "FAIL $n (not the backend echo)"; fail=1
   elif printf %s "$body" | grep -q attacker; then echo "FAIL $n (spoofed header reached the backend)"; fail=1
   else echo "PASS $n"; fi
 }
@@ -34,6 +40,17 @@ check "FR-G7 /api/ returns 401 (no redirect)" 401 "$(code $BASE/api/)"
 check "/oauth2/auth is not reachable"      404 "$(code $BASE/oauth2/auth)"
 check "http redirects to https"            301 "$(code http://localhost/health)"
 check "/ redirects to /app/"               302 "$(code $BASE/)"
+# Deep link with several query parameters must survive login (findings 3.4): oauth2-proxy puts the
+# return URL in the OAuth state as "<nonce>:<url>", so the encoded URL must keep "&b=2".
+# v7.15 encodes the URL inside state twice; accept single encoding too.
+loc=$(gcurl -o /dev/null -w '%{redirect_url}' --max-time 10 "$BASE/app/x?a=1&b=2")
+case "$loc" in
+  *state=*%3A%252Fapp%252Fx%253Fa%253D1%2526b%253D2*|*state=*%3A%2Fapp%2Fx%3Fa%3D1%26b%3D2*) r=kept ;;
+  *) r="lost" ;;
+esac
+check "deep link keeps all query params"   kept "$r"
+check "http redirect ignores Host header"  "https://localhost/health" \
+  "$(curl -s -o /dev/null -w '%{redirect_url}' --max-time 10 -H 'Host: evil.test' http://localhost/health)"
 check "unknown path"                       404 "$(code $BASE/nope)"
 check "/signed-out is public"              200 "$(code $BASE/signed-out)"
 check "/logout redirects"                  302 "$(code $BASE/logout)"

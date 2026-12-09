@@ -28,12 +28,11 @@ NGINX terminates TLS and asks oauth2-proxy whether each protected request has a 
 
 | Tool | Notes |
 |------|-------|
-| Docker Desktop (Compose v2) | Ports **80** and **443** must be free on the host |
+| Docker Desktop (Compose v2) | Ports **80** and **443** must be free on the host (published on `127.0.0.1` only) |
 | mkcert | Locally trusted TLS certificate (Windows: `winget install FiloSottile.mkcert`; macOS: `brew install mkcert`; Linux: see the [mkcert README](https://github.com/FiloSottile/mkcert#installation)) |
 | Git + Git Bash (Windows) | Provides `openssl` and `curl`, and runs the `.sh` scripts. On macOS and Linux the system shell is enough |
 | An Auth0 tenant | Free developer tenant; follow [auth0/SETUP.md](auth0/SETUP.md) |
 | Node.js LTS (optional) | Only to run the backend outside Docker |
-| `hey` (optional) | Latency measurement ([scripts/latency.sh](scripts/latency.sh)) |
 
 ## Quick start
 

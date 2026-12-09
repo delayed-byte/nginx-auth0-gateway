@@ -1,7 +1,13 @@
+# Docker's embedded DNS. With "resolve", NGINX re-resolves the service names, so a recreated
+# container with a new IP is picked up without restarting NGINX.
+resolver 127.0.0.11 valid=10s ipv6=off;
+upstream oauth2_proxy { zone oauth2_proxy 64k; server oauth2-proxy:4180 resolve; }
+upstream backend      { zone backend 64k;      server backend:3000 resolve; }
+
 server {
     listen 80;
     server_name localhost;
-    return 301 https://$host$request_uri;
+    return 301 https://localhost$request_uri;   # fixed origin, not the client's Host header
 }
 
 server {
@@ -17,12 +23,13 @@ server {
     proxy_buffer_size           32k;
     proxy_buffers               8 32k;
 
-    set $auth_user "-";
+    set $auth_user   "-";
+    set $auth_status "-";                                 # set by auth_request_set on protected routes
     access_log /var/log/nginx/access.log gateway;
 
     # ---------- oauth2-proxy: start, callback, sign_out (FR-G2) ----------
     location /oauth2/ {
-        proxy_pass http://oauth2-proxy:4180;
+        proxy_pass http://oauth2_proxy;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -32,16 +39,26 @@ server {
     # ---------- auth subrequests (internal) ----------
     location = /oauth2/auth {
         include /etc/nginx/snippets/auth-subrequest.conf;
-        proxy_pass http://oauth2-proxy:4180;
+        proxy_pass http://oauth2_proxy;
     }
     location = /oauth2/auth_admin {                       # FR-Z1 (Phase 4)
         include /etc/nginx/snippets/auth-subrequest.conf;
-        proxy_pass http://oauth2-proxy:4180/oauth2/auth?allowed_groups=admin;
+        proxy_pass http://oauth2_proxy/oauth2/auth?allowed_groups=admin;
     }
 
     # ---------- what happens when auth fails ----------
-    location @login {                                     # FR-G3: browser -> login
-        return 302 /oauth2/start?rd=$request_uri;
+    # FR-G3: browser -> login. Proxied rather than "return 302 /oauth2/start?rd=$request_uri":
+    # NGINX cannot URL-encode, so an unencoded rd lost every query parameter after the first "&".
+    # oauth2-proxy takes the return URL from X-Auth-Request-Redirect when rd is absent.
+    location @login {
+        rewrite ^ /oauth2/start break;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length          "";
+        proxy_set_header Host                    $host;
+        proxy_set_header X-Real-IP               $remote_addr;
+        proxy_set_header X-Forwarded-Proto       $scheme;
+        proxy_set_header X-Auth-Request-Redirect $request_uri;
+        proxy_pass http://oauth2_proxy;
     }
     location @api_unauthorized {                          # FR-G7: API -> JSON 401
         default_type application/json;
@@ -57,32 +74,33 @@ server {
         auth_request /oauth2/auth;
         error_page 401 = @login;
         include /etc/nginx/snippets/identity-headers.conf;
-        proxy_pass http://backend:3000;
+        proxy_pass http://backend;
     }
 
     location /admin/ {                                    # Phase 4
         auth_request /oauth2/auth_admin;
         error_page 401 = @login;
         error_page 403 /errors/403.html;
+        proxy_intercept_errors on;                        # the backend's own 403 gets the same page
         include /etc/nginx/snippets/identity-headers.conf;
-        proxy_pass http://backend:3000;
+        proxy_pass http://backend;
     }
 
     location /api/ {
         auth_request /oauth2/auth;
         error_page 401 = @api_unauthorized;
         include /etc/nginx/snippets/identity-headers.conf;
-        proxy_pass http://backend:3000;
+        proxy_pass http://backend;
     }
 
     # ---------- public routes (FR-G4) ----------
     location = /health {
         include /etc/nginx/snippets/strip-identity.conf;
-        proxy_pass http://backend:3000;
+        proxy_pass http://backend;
     }
     location /public/ {                                   # latency baseline + spoofing test
         include /etc/nginx/snippets/strip-identity.conf;
-        proxy_pass http://backend:3000;
+        proxy_pass http://backend;
     }
     location = /signed-out {
         root /usr/share/nginx/html;

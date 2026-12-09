@@ -149,7 +149,7 @@ Priority: **P0** must have for success, **P1** should have, **P2** nice to have.
 | FR-S2 | **Logout** clears the oauth2-proxy session **and** ends the Auth0 session (redirect to Auth0's logout endpoint), then returns to a signed-out page. The next request to a protected route asks for credentials again. | P0 |
 | FR-S3 | **Session expiry:** once the cookie lifetime (`--cookie-expire`) passes, the user is sent back to log in. For the demo, set short values (for example a few minutes). | P0 |
 | FR-S4 | **Token refresh:** before the access token expires, oauth2-proxy uses the refresh token (`--cookie-refresh`) to get a new one. The user is not interrupted and the backend receives a valid token. | P1 |
-| FR-S5 | Cookie and token lifetimes are set in `.env` so they can be shortened for testing. | P1 |
+| FR-S5 | Cookie lifetimes are set in `.env` and the access-token lifetime on the Auth0 API, so both can be shortened for testing. | P1 |
 
 ### 7.5 Local stack and developer experience
 

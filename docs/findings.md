@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Date** | 2026-12-08 |
-| **Stack** | NGINX 1.28 (open source) · oauth2-proxy v7.9.0 · Auth0 free tenant · Node.js + Express backend · Docker Compose |
+| **Stack** | NGINX 1.30 (open source) · oauth2-proxy v7.15.6 (upgraded from 1.28 / v7.9.0 after review, 3.13) · Auth0 free tenant · Node.js + Express backend · Docker Compose |
 | **Requirements** | [PRD.md](PRD.md) (goals G1–G5, tests T1–T13) |
 | **Recommendation** | **Adopt with changes** (section 6) |
 
@@ -14,8 +14,8 @@ edge, identity forwarding, role gating and token refresh all work, and the backe
 The auth check adds about **1.5 ms at p50** per request, and a token refresh adds one Auth0 round trip
 (about 0.6 s) every `COOKIE_REFRESH`.
 
-The pattern needs changes before production. The most important are a shared session store, a fix for
-query strings lost on the login redirect, and a decision on machine-to-machine traffic. One test is still
+The pattern needs changes before production. The most important are a shared session store and a decision
+on machine-to-machine traffic. The query strings lost on the login redirect are fixed (3.4). One test is still
 open: the fresh-clone run (T13).
 
 ## 1. Result per goal (G1–G5)
@@ -90,7 +90,8 @@ second start succeeded.
 
 - oauth2-proxy performs OIDC discovery once at start-up and does not retry. If the container's outbound
   network is not ready, the container stops and nginx then fails every auth subrequest.
-- The Compose file has no restart policy or health check, so nothing recovers automatically.
+- The Compose file now sets `restart: on-failure` on oauth2-proxy, so it recovers; there is still no
+  health check.
 - **Production note:** add `restart: on-failure` (or an orchestrator equivalent) and a health check on
   `/ping`, and alert on oauth2-proxy restarts. This also means the gateway has a hard dependency on Auth0
   availability at *start-up*, not only at login.
@@ -108,11 +109,16 @@ error rather than an Auth0 page.
 - **Production note:** because oauth2-proxy cannot send `audience`, the tenant default and the grant must
   be managed together. Add the probe to the setup checklist.
 
-### 3.4 `rd=$request_uri` is not URL-encoded (known limitation)
+### 3.4 `rd=$request_uri` is not URL-encoded (fixed 2026-12-08)
 
 `@login` returns `302 /oauth2/start?rd=$request_uri`. A protected URL with more than one query parameter
 would lose everything after the first `&`. Open-source NGINX has no URL encoder (needs njs or Lua).
 **Confirmed in the browser (user, 2026-12-08):** logged out, `/app/?a=1&b=2` returned to the app without `b=2`. Impact: deep links with several query parameters lose all but the first after login. Single-parameter links and plain paths are unaffected. Options: accept for the prototype, add njs/Lua to encode `$request_uri`, or (partial) a `map` that rewrites `&` to `%26` for a fixed number of parameters.
+
+**Fix:** `@login` now proxies to oauth2-proxy's `/oauth2/start` with `X-Auth-Request-Redirect: $request_uri`
+instead of redirecting with `rd=`, so oauth2-proxy does the encoding. Verified by curl: `/app/x?a=1&b=2`
+yields an Auth0 `state` carrying the full `/app/x?a=1&b=2`. `tests/smoke.sh` now checks this. A full browser
+round trip is still to be repeated.
 
 ### 3.5 Phase 3 evidence without a login (curl, 2026-12-08)
 
@@ -220,7 +226,12 @@ alice's refreshed cookie is **2,604 characters**, bob's is similar, and both are
 - More roles, larger custom claims or a longer ID token push it over the split point. Splitting was not
   exercised, and refresh with a split cookie is untested (plan §11).
 - NGINX buffers were raised (`large_client_header_buffers 4 32k`, `proxy_buffer_size 32k`) as a precaution.
-- **Production fix:** the Redis session store, which keeps only a session ID in the cookie.
+- NGINX copies only **one** `Set-Cookie` from the auth subrequest (`$upstream_http_set_cookie`), so a refresh
+  of a split session would reach the browser incomplete. Unsplit sessions (the case measured) are fine.
+- Logout clears the cookie and ends the Auth0 session, but a copy of the old cookie stays valid until it
+  expires, and with sliding refresh (3.9) it can be kept alive. Nothing revokes the refresh token inside it.
+- **Production fix:** the Redis session store, which keeps only a session ID in the cookie. It removes the
+  split, and sign-out deletes the server-side session. Pair it with an absolute lifetime (3.9).
 
 ### 3.12 Default audience is tenant-wide
 
@@ -231,17 +242,43 @@ production tenant it couples unrelated applications to the gateway's API. Option
 Auth0 custom domain per environment), or a gateway that can send `audience` (NGINX Plus, section 5, to be
 verified).
 
+### 3.13 Security review fixes (2026-12-08)
+
+An external review of the repository and the running stack led to these changes. The unauthenticated
+smoke tests (15 checks) pass after them.
+
+| Issue | Change |
+|---|---|
+| NGINX 1.28.3 has HTTP/2 advisories; HTTP/2 is on | Image `nginx:1.30-alpine` (1.30.8 at the time). Pin the digest and scan it in CI for production. |
+| oauth2-proxy v7.9.0 predates the fix for credentials in callback error logs (GHSA-hhqp-vx7f-5c6m) | Image `v7.15.6`. |
+| Ports 80/443 bound to all interfaces | Bound to `127.0.0.1`; not reachable from the LAN address (checked). |
+| HTTP redirect used the client's `Host` | Redirects to `https://localhost` always. |
+| Access log recorded the OAuth `code` and `state` | NGINX logs `/oauth2/callback?[redacted]`; oauth2-proxy excludes `/oauth2/callback` from its request log (logins still appear in its auth log). Checked with a fake callback: no value appears in either log. |
+| NFR-3: auth subrequest status missing from the log | New `auth=` field (`401`, `202`, `403`, or `-` on public routes). |
+| Recreated containers get new IPs; NGINX kept the old one | `upstream` blocks with `resolve` and Docker's DNS (`127.0.0.11`). |
+| Backend's own 403 passed through as JSON on `/admin/` | `proxy_intercept_errors on` there, so both checks show the same page. |
+| Deep links lost query parameters | See 3.4. |
+| Refreshed cookie dropped when the request ended in 4xx | `add_header Set-Cookie ... always`. The one-cookie limit remains (3.11). |
+| Spoofing test passed on any non-empty body | Requires 200 and the backend echo, and also sends spoofed groups, token and `Authorization`. |
+| Latency script reported invalid runs and used gawk-only `asort` | Exits 1 on any non-200 or missing sample; portable `sort`. |
+
+Not changed: server-side sessions and logout revocation (3.11, section 4). oauth2-proxy v7.15 now warns
+that `reverse_proxy` trusts `X-Forwarded-*` from any address; only NGINX can reach port 4180 here, but
+production should set `trusted_proxy_ips`. **To re-run with the new oauth2-proxy:** T3–T9 with a session
+(login, logout, refresh, both role cases), since those were verified on v7.9.0. v7.15 also refreshes groups
+from the refreshed token, which affects 3.8.
+
 ## 4. Production needs
 
 | Need | Why (evidence) | Suggested approach |
 |------|----------------|--------------------|
 | **High availability** for NGINX and oauth2-proxy | Every protected request depends on both. oauth2-proxy also exits if Auth0 is unreachable at start-up (3.2). | At least two replicas of each behind a load balancer. Restart policy plus a health check on oauth2-proxy `/ping` (the image has no shell, so check from the orchestrator). |
-| **Shared session store (Redis)** | Cookie sessions are 2.6 KB and grow with claims (3.11). They cannot be revoked server-side: a stolen cookie works until expiry. | `session_store_type = redis`, with Redis HA (Sentinel or a managed service). Cookies then hold only a ticket. |
+| **Shared session store (Redis)** | Cookie sessions are 2.6 KB and grow with claims (3.11). They cannot be revoked server-side: a stolen or pre-logout cookie works until expiry, and refresh of a split cookie is unreliable (3.11). | `session_store_type = redis`, with Redis HA (Sentinel or a managed service). Cookies then hold only a ticket. |
 | **Secrets management and rotation** | The client secret and the cookie secret sit in `.env`. Rotating the cookie secret logs everyone out. | A secret manager (Vault, AWS or Azure equivalents) injected at start-up. Plan cookie-secret rotation for a quiet window. Consider `private_key_jwt` client authentication instead of a shared client secret. |
 | **Rate limiting** | `/oauth2/start` and `/oauth2/callback` each trigger work with Auth0, and the login flow can be scripted. | `limit_req` on `/oauth2/` and on protected routes. Auth0 attack protection (brute force, bot detection) on the tenant. |
 | **Real certificates** | mkcert is for local use only. | ACME (Let's Encrypt) or the corporate CA, with automated renewal and expiry alerts. HSTS once stable. |
 | **Monitoring of auth failures** | The access log already records `user=`, status and timings (NFR-3). | Ship NGINX and oauth2-proxy logs. Alert on bursts of 401/403, callback errors, refresh failures, oauth2-proxy restarts and Auth0 latency. |
-| **Return URL encoding** | Deep links lose query parameters after login (3.4). | njs to URL-encode `$request_uri`, or accept and document. |
+| **Return URL encoding** | Deep links lost query parameters after login (3.4). | Done: `X-Auth-Request-Redirect` instead of `rd=`. |
 | **API client model** | No gateway path for M2M tokens (3.10). | Choose bearer passthrough or `skip_jwt_bearer_tokens`. |
 | **Audience handling** | Tenant-wide default audience (3.12). | Dedicated tenant per environment, or a gateway that sends `audience`. |
 | **Session timeouts** | Demo values (`10m`, `2m`) are too short for real use and refresh costs about 0.6 s (section 2). | For example 8 h idle expiry and 5–15 min refresh. Set the **absolute** limit with Auth0's refresh-token absolute lifetime, because `COOKIE_EXPIRE` slides (3.9). Turn on refresh-token rotation. Align with the role-change delay (3.8). |

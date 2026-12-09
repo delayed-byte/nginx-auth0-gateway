@@ -2,10 +2,10 @@ name: nginx-auth0-gateway
 
 services:
   nginx:
-    image: nginx:1.28-alpine            # pin to the current stable tag
-    ports:
-      - "80:80"
-      - "443:443"                       # the ONLY published ports (FR-D4)
+    image: nginx:1.30-alpine            # current stable branch; HTTP/2 fixes absent from 1.28.3
+    ports:                              # the ONLY published ports (FR-D4), loopback only
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
     environment:
       AUTH0_DOMAIN: ${AUTH0_DOMAIN}
       AUTH0_CLIENT_ID: ${AUTH0_CLIENT_ID}
@@ -19,7 +19,7 @@ services:
     depends_on: [oauth2-proxy, backend]
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.9.0   # pin the latest v7.x release
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6  # fixes credential leak in callback error logs (GHSA-hhqp-vx7f-5c6m)
     command: ["--config=/etc/oauth2-proxy/oauth2-proxy.cfg"]
     restart: on-failure                 # OIDC discovery runs once at start-up and exits if Auth0 is unreachable (findings 3.2)
     environment:
