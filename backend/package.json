@@ -1,0 +1,11 @@
+{
+  "name": "gateway-sample-backend",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": { "start": "node src/server.js" },
+  "dependencies": {
+    "express": "^5.1.0",
+    "express-oauth2-jwt-bearer": "^1.6.0"
+  }
+}

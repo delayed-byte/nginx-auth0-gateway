@@ -1,0 +1,102 @@
+server {
+    listen 80;
+    server_name localhost;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name localhost;
+
+    ssl_certificate     /etc/nginx/certs/localhost.pem;
+    ssl_certificate_key /etc/nginx/certs/localhost-key.pem;
+
+    # oauth2-proxy cookies and response headers can be large
+    large_client_header_buffers 4 32k;
+    proxy_buffer_size           32k;
+    proxy_buffers               8 32k;
+
+    set $auth_user "-";
+    access_log /var/log/nginx/access.log gateway;
+
+    # ---------- oauth2-proxy: start, callback, sign_out (FR-G2) ----------
+    location /oauth2/ {
+        proxy_pass http://oauth2-proxy:4180;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Uri   $request_uri;
+    }
+
+    # ---------- auth subrequests (internal) ----------
+    location = /oauth2/auth {
+        include /etc/nginx/snippets/auth-subrequest.conf;
+        proxy_pass http://oauth2-proxy:4180;
+    }
+    location = /oauth2/auth_admin {                       # FR-Z1 (Phase 4)
+        include /etc/nginx/snippets/auth-subrequest.conf;
+        proxy_pass http://oauth2-proxy:4180/oauth2/auth?allowed_groups=admin;
+    }
+
+    # ---------- what happens when auth fails ----------
+    location @login {                                     # FR-G3: browser -> login
+        return 302 /oauth2/start?rd=$request_uri;
+    }
+    location @api_unauthorized {                          # FR-G7: API -> JSON 401
+        default_type application/json;
+        return 401 '{"error":"unauthorized"}';
+    }
+    location /errors/ {                                   # FR-Z2: readable 403
+        internal;
+        root /usr/share/nginx/html;
+    }
+
+    # ---------- protected routes ----------
+    location /app/ {
+        auth_request /oauth2/auth;
+        error_page 401 = @login;
+        include /etc/nginx/snippets/identity-headers.conf;
+        proxy_pass http://backend:3000;
+    }
+
+    location /admin/ {                                    # Phase 4
+        auth_request /oauth2/auth_admin;
+        error_page 401 = @login;
+        error_page 403 /errors/403.html;
+        include /etc/nginx/snippets/identity-headers.conf;
+        proxy_pass http://backend:3000;
+    }
+
+    location /api/ {
+        auth_request /oauth2/auth;
+        error_page 401 = @api_unauthorized;
+        include /etc/nginx/snippets/identity-headers.conf;
+        proxy_pass http://backend:3000;
+    }
+
+    # ---------- public routes (FR-G4) ----------
+    location = /health {
+        include /etc/nginx/snippets/strip-identity.conf;
+        proxy_pass http://backend:3000;
+    }
+    location /public/ {                                   # latency baseline + spoofing test
+        include /etc/nginx/snippets/strip-identity.conf;
+        proxy_pass http://backend:3000;
+    }
+    location = /signed-out {
+        root /usr/share/nginx/html;
+        try_files /signed-out.html =404;
+    }
+
+    # ---------- logout (FR-S2) ----------
+    # 1) oauth2-proxy clears its cookie, 2) redirects to Auth0 /v2/logout to end
+    #    the Auth0 session, 3) Auth0 returns the browser to /signed-out.
+    # rd is URL-encoded once; returnTo inside it is encoded twice.
+    location = /logout {
+        return 302 /oauth2/sign_out?rd=https%3A%2F%2F${AUTH0_DOMAIN}%2Fv2%2Flogout%3Fclient_id%3D${AUTH0_CLIENT_ID}%26returnTo%3Dhttps%253A%252F%252Flocalhost%252Fsigned-out;
+    }
+
+    location = / { return 302 /app/; }
+    location /   { return 404; }
+}

@@ -1,0 +1,28 @@
+{
+  "authorization": { "roles": ["admin"] },
+  "user": {
+    "user_id": "auth0|<alice-user-id>",
+    "email": "<username>+alice@gmail.com",
+    "email_verified": true
+  },
+  "transaction": {
+    "id": "phase1-alice-action-test",
+    "protocol": "oidc-basic-profile",
+    "requested_scopes": ["openid", "profile", "email"]
+  },
+  "tenant": { "id": "<tenant>" },
+  "client": {
+    "client_id": "<client-id>",
+    "name": "nginx-gateway",
+    "metadata": {}
+  },
+  "connection": {
+    "id": "phase1-database-test",
+    "name": "Username-Password-Authentication",
+    "strategy": "auth0"
+  },
+  "resource_server": { "identifier": "https://api.gateway.local" },
+  "request": { "protocol": "oidc-basic-profile" },
+  "authentication": { "methods": [] },
+  "secrets": {}
+}

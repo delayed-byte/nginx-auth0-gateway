@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+certs/
+node_modules/
+*.log
+
+# Local editor settings
+/.vscode/settings.json
+
+# Local Auth0 test event containing a real user ID and email
+/auth0/actions/test-event-alice.json
