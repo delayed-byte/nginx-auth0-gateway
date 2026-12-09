@@ -254,7 +254,7 @@ smoke tests (15 checks) pass after them.
 | Ports 80/443 bound to all interfaces | Bound to `127.0.0.1`; not reachable from the LAN address (checked). |
 | HTTP redirect used the client's `Host` | Redirects to `https://localhost` always. |
 | Access log recorded the OAuth `code` and `state` | NGINX logs no query strings at all (matching only the callback path would miss alternate spellings); oauth2-proxy excludes `/oauth2/callback` from its request log (logins still appear in its auth log). Checked with a fake callback: no value appears in either log. |
-| NFR-3: auth subrequest status missing from the log | New `auth=` field (`401`, `202`, `403`, or `-` on public routes). |
+| NFR-3: auth subrequest status missing from the log | New `auth=` field. Browser tests showed `401` and `202`. The friendly 403 first logged `auth=-`: server-level `set` defaults re-ran after `error_page`'s internal redirect. Removed; a test NGINX container then logged `auth=403 user=bob` for the denial. |
 | Recreated containers get new IPs; NGINX kept the old one | `upstream` blocks with `resolve` and Docker's DNS (`127.0.0.11`). |
 | Backend's own 403 passed through as JSON on `/admin/` | `proxy_intercept_errors on` there, so both checks show the same page. |
 | Deep links lost query parameters | See 3.4. The app's own query string is dropped from the `/oauth2/start` request, so an `rd=` in it cannot override the header. |
@@ -264,9 +264,12 @@ smoke tests (15 checks) pass after them.
 
 Not changed: server-side sessions and logout revocation (3.11, section 4). oauth2-proxy v7.15 now warns
 that `reverse_proxy` trusts `X-Forwarded-*` from any address; only NGINX can reach port 4180 here, but
-production should set `trusted_proxy_ips`. **To re-run with the new oauth2-proxy:** T3–T9 with a session
-(login, logout, refresh, both role cases), since those were verified on v7.9.0. v7.15 also refreshes groups
-from the refreshed token, which affects 3.8.
+production should set `trusted_proxy_ips`. v7.15 also refreshes groups from the refreshed token, which affects 3.8.
+
+On 2026-12-08, the [browser acceptance run](../tests/manual-checklist.md#t3--t4--t5-login-and-roles) on
+v7.15.6 passed T3, T4, and T6–T8 for Bob. Login returned to the full deep link, the friendly 403 preserved a
+refreshed session, the gateway rejected the idle session after 11 min 23 s, and logout required a fresh
+Auth0 sign-in. T5 and T9 were outside that browser run.
 
 ## 4. Production needs
 

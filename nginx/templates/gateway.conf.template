@@ -23,8 +23,8 @@ server {
     proxy_buffer_size           32k;
     proxy_buffers               8 32k;
 
-    set $auth_user   "-";
-    set $auth_status "-";                                 # set by auth_request_set on protected routes
+    # $auth_user and $auth_status come from auth_request_set on protected routes and log as "-" elsewhere.
+    # No server-level "set" defaults: they re-run after error_page's internal redirect and would blank them.
     access_log /var/log/nginx/access.log gateway;
 
     # ---------- oauth2-proxy: start, callback, sign_out (FR-G2) ----------

@@ -32,15 +32,15 @@ commit them; they are bearer credentials until they expire.
 
 | Test | Steps | Expected | Result | Date | Notes |
 |------|-------|----------|--------|------|-------|
-| T3 | Open `https://localhost/app/`, log in as bob | Back at `/app/`; JSON shows bob's user, email, token (`roles: []`) | | | |
-| T4 | As bob, open `/admin/` | 403 page | | | |
+| T3 | Open `https://localhost/app/acceptance?a=1&b=2`, then log in as Bob | Back at the same URL with both query parameters and `roles: []` | Pass | 2026-12-08 | Private Brave window on OAuth2 Proxy v7.15.6. Gateway returned 200. |
+| T4 | As Bob, open `/admin/` | 403 page | Pass | 2026-12-08 | Brave showed the friendly denial page and NGINX logged HTTP 403. The final access log had `auth=-`; fixed afterwards (findings 3.13), so a rerun should log `auth=403` and `user=bob`. |
 | T5 | Log out, log in as alice, open `/admin/` | 200, `roles` includes `admin` | | | |
 
 ## T6: logout ends the Auth0 session
 
 | Steps | Expected | Result | Date | Notes |
 |-------|----------|--------|------|-------|
-| While logged in, open `/logout`, then open `/app/` | Lands on `/signed-out`; `/app/` asks for the **password** again (no silent login) | | | |
+| While signed in as Bob, open `/logout`, then open `/app/` | Lands on `/signed-out`; `/app/` asks for the **password** again | Pass | 2026-12-08 | Brave reached `/signed-out` and then displayed the Auth0 password form. NGINX logged the next protected request as 302 with `auth=401`. |
 
 ## T7: session expires when left idle
 
@@ -48,12 +48,12 @@ Cookie lifetime is 10 min. Do not touch the tab after logging in.
 
 | Steps | Expected | Result | Date | Notes |
 |-------|----------|--------|------|-------|
-| 1. Private window, log in as bob, note the time (t0). 2. Leave it alone for **11 min**. 3. Reload `/app/`. | Redirected to Auth0 login. | | | |
+| 1. In a private window, sign in as Bob and note the last successful request. 2. Leave the window idle for **11 min**. 3. Reload `/app/`. | Redirected to the Auth0 flow. | Pass | 2026-12-08 | After 11 min 23 s idle, NGINX logged 302 with `auth=401` and Brave showed the Auth0 consent screen. |
 
 Pass means the browser was sent to the login flow. Auth0 may sign you straight back in without a password if
 its own session is still alive; that is not a failure (T6 covers the Auth0 session). To be sure the gateway
-rejected the old cookie, look at the first request in DevTools → Network (tick *Preserve log*): it must be a
-`302` to `/oauth2/start`.
+rejected the old cookie, look for the initial `/app/` request returning 302 with `auth=401` in the NGINX log.
+In DevTools → Network (tick *Preserve log*), the 302 goes directly to Auth0 because NGINX proxies `/oauth2/start` internally.
 
 ## T8: access token is refreshed inside the cookie lifetime
 
@@ -61,13 +61,13 @@ Token lifetime is 5 min, refresh interval 2 min, cookie 10 min. `/app/` shows `t
 
 | Time since login | Action | Expected | issuedAt seen | Result |
 |------------------|--------|----------|---------------|--------|
-| 0 | Log in as bob, open `/app/`, write down `token.issuedAt` | | | |
-| ~3 min | Reload `/app/` | 200; `issuedAt` **changed** (refreshed) | | |
-| ~6 min | Reload `/app/` | 200; token valid (the original token would be expired by now) | | |
+| 0 | Log in as Bob and read `token.issuedAt` on the protected deep link | 200 with the initial token | 19:32:28 | Pass |
+| ~3 min | Open `/admin/`, then `/app/` | 403 followed by 200 with a newer token | 19:35:20 | Pass |
+| ~5 min 20 s | Reload `/app/` after the original token expires | 200 with a valid token | 19:37:41 | Pass |
 
-Also check in DevTools that the `_oauth2_proxy*` cookie value changed after the ~3 min reload.
-If `issuedAt` does not change but the page still loads, note it: it would mean the refresh is not happening
-(or `Set-Cookie` is not reaching the browser, see plan section 11 "cookie split").
+Run on 2026-12-08, Pacific time. OAuth2 Proxy logged a refresh during the 403 and no second refresh on the
+immediately following 200. The newer `issuedAt` on that 200 confirms the browser retained the refreshed
+session from the 403. The original token expired at 19:37:28.
 
 ## Idle timeout or absolute limit? (answer for findings)
 
